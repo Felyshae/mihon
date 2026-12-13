@@ -1,0 +1,74 @@
+workflows:
+  mihon-ios-trollstore:
+    name: Mihon iOS (Unsigned TrollStore IPA)
+    max_build_duration: 60
+    instance_type: mac_mini_m2
+    triggering:
+      events:
+        - push
+        - tag
+      branch_patterns:
+        - pattern: '*'
+          include: true
+          source: true
+      cancel_previous_builds: true
+    environment:
+      xcode: latest
+    scripts:
+      - name: Install XcodeGen
+        script: |
+          set -e
+          if ! command -v xcodegen &> /dev/null; then
+            HOMEBREW_NO_AUTO_UPDATE=1 brew install xcodegen
+          fi
+          xcodegen --version
+
+      - name: Generate Xcode Project
+        script: |
+          set -e
+          cd ios
+          xcodegen generate
+          ls -la Mihon.xcodeproj
+
+      - name: Build Unsigned iOS App (arm64)
+        script: |
+          set -e
+          mkdir -p build/DerivedData
+          xcodebuild build \
+            -project ios/Mihon.xcodeproj \
+            -scheme Mihon \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build/DerivedData \
+            CODE_SIGN_STYLE=Manual \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            AD_HOC_CODE_SIGNING_ALLOWED=YES \
+            DEVELOPMENT_TEAM=""
+
+      - name: Package Unsigned .ipa and .tipa for TrollStore
+        script: |
+          set -e
+          APP_PATH=$(find build/DerivedData/Build/Products/Release-iphoneos -maxdepth 1 -name "*.app" | head -n 1)
+          if [ -z "$APP_PATH" ]; then
+            echo "Error: Built Mihon.app not found!"
+            exit 1
+          fi
+          echo "Found built app at: $APP_PATH"
+
+          rm -rf build/package build/artifacts
+          mkdir -p build/package/Payload build/artifacts
+          cp -R "$APP_PATH" build/package/Payload/
+
+          # Strip any stray _CodeSignature folder if present so TrollStore signs cleanly via ldid/CoreTrust
+          rm -rf build/package/Payload/*.app/_CodeSignature
+
+          cd build/package
+          zip -qry ../artifacts/Mihon-iOS-TrollStore-Unsigned.ipa Payload
+          cp ../artifacts/Mihon-iOS-TrollStore-Unsigned.ipa ../artifacts/Mihon-iOS-TrollStore.tipa
+          ls -lh ../artifacts
+    artifacts:
+      - build/artifacts/*.ipa
+      - build/artifacts/*.tipa
