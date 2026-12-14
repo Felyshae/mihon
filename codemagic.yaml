@@ -1,8 +1,10 @@
 workflows:
   mihon-ios-trollstore:
-    name: Mihon iOS (Unsigned TrollStore IPA)
-    max_build_duration: 60
+    name: Mihon iOS (TrollStore IPA)
+    max_build_duration: 30
     instance_type: mac_mini_m2
+    environment:
+      xcode: latest
     triggering:
       events:
         - push
@@ -12,63 +14,44 @@ workflows:
           include: true
           source: true
       cancel_previous_builds: true
-    environment:
-      xcode: latest
     scripts:
       - name: Install XcodeGen
         script: |
-          set -e
           if ! command -v xcodegen &> /dev/null; then
             HOMEBREW_NO_AUTO_UPDATE=1 brew install xcodegen
           fi
-          xcodegen --version
 
-      - name: Generate Xcode Project
+      - name: Generate Xcode project
         script: |
-          set -e
           cd ios
           xcodegen generate
-          ls -la Mihon.xcodeproj
 
-      - name: Build Unsigned iOS App (arm64)
+      - name: Build unsigned iOS app
         script: |
-          set -e
-          mkdir -p build/DerivedData
-          xcodebuild build \
-            -project ios/Mihon.xcodeproj \
+          cd ios
+          xcodebuild \
+            -project Mihon.xcodeproj \
             -scheme Mihon \
             -configuration Release \
             -sdk iphoneos \
-            -destination 'generic/platform=iOS' \
-            -derivedDataPath build/DerivedData \
-            CODE_SIGN_STYLE=Manual \
-            CODE_SIGN_IDENTITY="" \
-            CODE_SIGNING_REQUIRED=NO \
+            -derivedDataPath build \
             CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
             AD_HOC_CODE_SIGNING_ALLOWED=YES \
-            DEVELOPMENT_TEAM=""
+            build
 
-      - name: Package Unsigned .ipa and .tipa for TrollStore
+      - name: Verify Mach-O rpath and Package IPA for TrollStore
         script: |
-          set -e
-          APP_PATH=$(find build/DerivedData/Build/Products/Release-iphoneos -maxdepth 1 -name "*.app" | head -n 1)
-          if [ -z "$APP_PATH" ]; then
-            echo "Error: Built Mihon.app not found!"
-            exit 1
-          fi
-          echo "Found built app at: $APP_PATH"
-
-          rm -rf build/package build/artifacts
-          mkdir -p build/package/Payload build/artifacts
-          cp -R "$APP_PATH" build/package/Payload/
-
-          # Strip any stray _CodeSignature folder if present so TrollStore signs cleanly via ldid/CoreTrust
-          rm -rf build/package/Payload/*.app/_CodeSignature
-
-          cd build/package
-          zip -qry ../artifacts/Mihon-iOS-TrollStore-Unsigned.ipa Payload
-          cp ../artifacts/Mihon-iOS-TrollStore-Unsigned.ipa ../artifacts/Mihon-iOS-TrollStore.tipa
-          ls -lh ../artifacts
+          cd ios
+          otool -L build/Build/Products/Release-iphoneos/Mihon.app/Mihon
+          otool -l build/Build/Products/Release-iphoneos/Mihon.app/Mihon | grep -A2 LC_RPATH || true
+          rm -rf Payload Mihon-iOS-TrollStore.ipa Mihon-iOS-TrollStore.tipa
+          mkdir -p Payload
+          cp -r build/Build/Products/Release-iphoneos/Mihon.app Payload/
+          zip -r -9 Mihon-iOS-TrollStore.ipa Payload
+          cp Mihon-iOS-TrollStore.ipa Mihon-iOS-TrollStore.tipa
+          ls -lh Mihon-iOS-TrollStore.*
     artifacts:
-      - build/artifacts/*.ipa
-      - build/artifacts/*.tipa
+      - ios/Mihon-iOS-TrollStore.ipa
+      - ios/Mihon-iOS-TrollStore.tipa

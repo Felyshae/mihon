@@ -11,8 +11,13 @@ struct ZoomablePageView: UIViewRepresentable {
         scrollView.minimumZoomScale = 1.0
         scrollView.maximumZoomScale = 4.0
         scrollView.bouncesZoom = true
+        scrollView.bounces = false
+        scrollView.isScrollEnabled = false
+        scrollView.alwaysBounceVertical = false
+        scrollView.alwaysBounceHorizontal = false
         scrollView.showsHorizontalScrollIndicator = false
         scrollView.showsVerticalScrollIndicator = false
+        scrollView.contentInsetAdjustmentBehavior = .never
         scrollView.backgroundColor = .clear
 
         let imageView = UIImageView(image: image)
@@ -74,6 +79,10 @@ struct ZoomablePageView: UIViewRepresentable {
 
         func viewForZooming(in scrollView: UIScrollView) -> UIView? {
             imageView
+        }
+
+        func scrollViewDidZoom(_ scrollView: UIScrollView) {
+            scrollView.isScrollEnabled = scrollView.zoomScale > 1.01
         }
 
         @objc func handleDoubleTap(_ recognizer: UITapGestureRecognizer) {

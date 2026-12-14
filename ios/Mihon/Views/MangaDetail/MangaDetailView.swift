@@ -12,7 +12,7 @@ struct MangaDetailView: View {
     @State private var filterDownloadedOnly = false
     @State private var filterBookmarkedOnly = false
     private enum DetailSheet: String, Identifiable {
-        case categories, notes, web, share
+        case categories, notes, share
         var id: String { rawValue }
     }
 
@@ -175,10 +175,6 @@ struct MangaDetailView: View {
                 categoryPickerSheet
             case .notes:
                 notesEditorSheet
-            case .web:
-                if let url = webURL {
-                    SafariWebSheet(url: url)
-                }
             case .share:
                 let shareText = webURL?.absoluteString ?? liveManga.title
                 ActivityShareSheet(items: [shareText])
@@ -260,9 +256,9 @@ struct MangaDetailView: View {
                 activeSheet = .notes
             }
 
-            if webURL != nil {
+            if let url = webURL {
                 actionBarButton(title: "WebView", icon: "safari", isActive: false) {
-                    activeSheet = .web
+                    UIApplication.shared.open(url)
                 }
             }
 

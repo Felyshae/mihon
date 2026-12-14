@@ -1,6 +1,5 @@
 import SwiftUI
 import UIKit
-import SafariServices
 
 struct MihonEmptyStateView: View {
     let kaomoji: String
@@ -194,14 +193,4 @@ struct ActivityShareSheet: UIViewControllerRepresentable {
     }
 
     func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
-}
-
-struct SafariWebSheet: UIViewControllerRepresentable {
-    let url: URL
-
-    func makeUIViewController(context: Context) -> SFSafariViewController {
-        SFSafariViewController(url: url)
-    }
-
-    func updateUIViewController(_ uiViewController: SFSafariViewController, context: Context) {}
 }

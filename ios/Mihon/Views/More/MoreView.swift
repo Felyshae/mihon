@@ -109,10 +109,8 @@ struct MoreView: View {
                     }
 
                     Button(role: .destructive) {
-                        Task {
-                            await ImageCacheManager.shared.clearCache()
-                            cacheSizeLabel = await ImageCacheManager.shared.diskCacheSizeString()
-                        }
+                        ImageCacheManager.shared.clearCache()
+                        cacheSizeLabel = ImageCacheManager.shared.diskCacheSizeString()
                     } label: {
                         HStack {
                             Label("Clear image cache", systemImage: "trash")
@@ -144,8 +142,8 @@ struct MoreView: View {
             }
             .listStyle(.insetGrouped)
             .navigationTitle("More")
-            .task {
-                cacheSizeLabel = await ImageCacheManager.shared.diskCacheSizeString()
+            .onAppear {
+                cacheSizeLabel = ImageCacheManager.shared.diskCacheSizeString()
             }
             .fileImporter(
                 isPresented: $showFileImporter,

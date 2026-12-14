@@ -30,10 +30,11 @@ struct BrowseView: View {
     @State private var isTestingSuwayomi = false
 
     private var builtInSourceBoxes: [SourceRowBox] {
-        var list: [SourceRowBox] = []
-        if let md = store.mangaDexSource { list.append(SourceRowBox(source: md)) }
-        if let loc = store.localSource { list.append(SourceRowBox(source: loc)) }
-        return list
+        [
+            SourceRowBox(source: store.komikuSource),
+            SourceRowBox(source: store.mangaDexSource),
+            SourceRowBox(source: store.localSource)
+        ]
     }
 
     private var suwayomiSourceBoxes: [SourceRowBox] {

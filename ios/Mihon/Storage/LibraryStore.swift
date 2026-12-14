@@ -24,15 +24,24 @@ final class LibraryStore: ObservableObject {
     let documentsDirectory: URL
     let downloadsDirectory: URL
     private let persistenceDirectory: URL
-    private(set) var localSource: LocalMangaSource!
-    private(set) var mangaDexSource: MangaDexSource!
+    let localSource: LocalMangaSource
+    let komikuSource: KomikuSource
+    private(set) lazy var mangaDexSource: MangaDexSource = MangaDexSource(
+        languagesProvider: { [weak self] in self?.settings.mangaDexLanguages ?? ["en", "id"] },
+        dataSaverProvider: { [weak self] in self?.settings.mangaDexDataSaver ?? false },
+        showNsfwProvider: { [weak self] in self?.settings.showNsfwSources ?? false }
+    )
 
     init() {
-        let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first!
+        let fallbackHome = URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)
+        let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
+            ?? fallbackHome.appendingPathComponent("Documents", isDirectory: true)
+        try? FileManager.default.createDirectory(at: docs, withIntermediateDirectories: true)
         self.documentsDirectory = docs
 
-        let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
-            .appendingPathComponent("MihonStore", isDirectory: true)
+        let appSupportBase = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? docs
+        let appSupport = appSupportBase.appendingPathComponent("MihonStore", isDirectory: true)
         try? FileManager.default.createDirectory(at: appSupport, withIntermediateDirectories: true)
         self.persistenceDirectory = appSupport
 
@@ -40,14 +49,10 @@ final class LibraryStore: ObservableObject {
         try? FileManager.default.createDirectory(at: dlDir, withIntermediateDirectories: true)
         self.downloadsDirectory = dlDir
 
-        loadAll()
-
         self.localSource = LocalMangaSource(documentsDirectory: docs)
-        self.mangaDexSource = MangaDexSource(
-            languagesProvider: { [weak self] in self?.settings.mangaDexLanguages ?? ["en", "id"] },
-            dataSaverProvider: { [weak self] in self?.settings.mangaDexDataSaver ?? false },
-            showNsfwProvider: { [weak self] in self?.settings.showNsfwSources ?? false }
-        )
+        self.komikuSource = KomikuSource()
+
+        loadAll()
 
         if !settings.suwayomiServerUrl.isEmpty {
             Task { await refreshSuwayomiSources() }
@@ -57,7 +62,7 @@ final class LibraryStore: ObservableObject {
     // MARK: - Sources Registry
 
     var allSources: [MangaSource] {
-        var list: [MangaSource] = [mangaDexSource, localSource]
+        var list: [MangaSource] = [komikuSource, mangaDexSource, localSource]
         list.append(contentsOf: suwayomiSources)
         return list
     }
