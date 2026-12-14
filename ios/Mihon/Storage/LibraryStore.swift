@@ -24,6 +24,8 @@ final class LibraryStore: ObservableObject {
     let documentsDirectory: URL
     let downloadsDirectory: URL
     private let persistenceDirectory: URL
+    private let persistQueue = DispatchQueue(label: "app.mihon.persist", qos: .utility)
+    private var saveGenerations: [String: Int] = [:]
     let localSource: LocalMangaSource
     let komikuSource: KomikuSource
     private(set) lazy var mangaDexSource: MangaDexSource = MangaDexSource(
@@ -183,8 +185,13 @@ final class LibraryStore: ObservableObject {
     }
 
     func mergeRemoteChapters(_ remote: [Chapter], for mangaId: String) {
-        let existing = Dictionary(uniqueKeysWithValues: (chaptersByMangaId[mangaId] ?? []).map { ($0.id, $0) })
-        let merged: [Chapter] = remote.map { ch in
+        let existing = Dictionary(
+            (chaptersByMangaId[mangaId] ?? []).map { ($0.id, $0) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        var seenChapterIds = Set<String>()
+        let uniqueRemote = remote.filter { seenChapterIds.insert($0.id).inserted }
+        let merged: [Chapter] = uniqueRemote.map { ch in
             if let old = existing[ch.id] {
                 var copy = ch
                 copy.read = old.read
@@ -271,6 +278,11 @@ final class LibraryStore: ObservableObject {
         saveHistory()
     }
 
+    func removeHistory(forMangaId mangaId: String) {
+        history.removeAll(where: { $0.mangaId == mangaId })
+        saveHistory()
+    }
+
     func clearAllHistory() {
         history.removeAll()
         saveHistory()
@@ -285,7 +297,7 @@ final class LibraryStore: ObservableObject {
     // MARK: - Updates Feed & Refresh
 
     var recentUpdates: [ChapterUpdateItem] {
-        let libMap = Dictionary(uniqueKeysWithValues: libraryMangas.map { ($0.id, $0) })
+        let libMap = Dictionary(libraryMangas.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         var pairs: [ChapterUpdateItem] = []
         for (mId, chs) in chaptersByMangaId {
             guard let manga = libMap[mId] else { continue }
@@ -547,28 +559,26 @@ final class LibraryStore: ObservableObject {
         }
     }
 
-    private func saveSettings() {
-        guard let d = try? JSONEncoder().encode(settings) else { return }
-        try? d.write(to: persistenceDirectory.appendingPathComponent("settings.json"), options: .atomic)
-    }
+    private func saveSettings() { persist(settings, to: "settings.json") }
+    private func saveMangas() { persist(mangas, to: "mangas.json") }
+    private func saveChapters() { persist(chaptersByMangaId, to: "chapters.json") }
+    private func saveCategories() { persist(categories, to: "categories.json") }
+    private func saveHistory() { persist(history, to: "history.json") }
 
-    private func saveMangas() {
-        guard let d = try? JSONEncoder().encode(mangas) else { return }
-        try? d.write(to: persistenceDirectory.appendingPathComponent("mangas.json"), options: .atomic)
-    }
-
-    private func saveChapters() {
-        guard let d = try? JSONEncoder().encode(chaptersByMangaId) else { return }
-        try? d.write(to: persistenceDirectory.appendingPathComponent("chapters.json"), options: .atomic)
-    }
-
-    private func saveCategories() {
-        guard let d = try? JSONEncoder().encode(categories) else { return }
-        try? d.write(to: persistenceDirectory.appendingPathComponent("categories.json"), options: .atomic)
-    }
-
-    private func saveHistory() {
-        guard let d = try? JSONEncoder().encode(history) else { return }
-        try? d.write(to: persistenceDirectory.appendingPathComponent("history.json"), options: .atomic)
+    /// Coalesces bursts of saves and encodes off the main thread; encoding every chapter
+    /// synchronously on each change stalled scrolling on older iPads.
+    private func persist<T: Encodable>(_ value: T, to fileName: String) {
+        let generation = (saveGenerations[fileName] ?? 0) + 1
+        saveGenerations[fileName] = generation
+        let fileURL = persistenceDirectory.appendingPathComponent(fileName)
+        let queue = persistQueue
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 400_000_000)
+            guard let self = self, self.saveGenerations[fileName] == generation else { return }
+            queue.async {
+                guard let data = try? JSONEncoder().encode(value) else { return }
+                try? data.write(to: fileURL, options: .atomic)
+            }
+        }
     }
 }

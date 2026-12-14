@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import ImageIO
 
 final class ImageCacheManager {
     static let shared = ImageCacheManager()
@@ -22,20 +23,58 @@ final class ImageCacheManager {
         memoryCache.setObject(img, forKey: key, cost: max(1, cost))
     }
 
+    func memoryKey(
+        urlString: String?,
+        localFileUrl: URL? = nil,
+        archivePath: String? = nil,
+        archiveEntryName: String? = nil,
+        isReaderPage: Bool = false
+    ) -> NSString? {
+        let suffix = isReaderPage ? ":p" : ":t"
+        if let local = localFileUrl {
+            return "file:\(local.path)\(suffix)" as NSString
+        }
+        if let archPath = archivePath, let entry = archiveEntryName {
+            return "zip:\(archPath)::\(entry)\(suffix)" as NSString
+        }
+        if let raw = urlString, !raw.isEmpty {
+            return "\(Self.fnv1aHex(raw))\(suffix)" as NSString
+        }
+        return nil
+    }
+
+    func cachedImage(
+        urlString: String?,
+        localFileUrl: URL? = nil,
+        archivePath: String? = nil,
+        archiveEntryName: String? = nil,
+        isReaderPage: Bool = false
+    ) -> UIImage? {
+        guard let key = memoryKey(
+            urlString: urlString,
+            localFileUrl: localFileUrl,
+            archivePath: archivePath,
+            archiveEntryName: archiveEntryName,
+            isReaderPage: isReaderPage
+        ) else { return nil }
+        return memoryCache.object(forKey: key)
+    }
+
     func image(
         urlString: String?,
         localFileUrl: URL? = nil,
         archivePath: String? = nil,
         archiveEntryName: String? = nil,
-        headers: [String: String] = [:]
+        headers: [String: String] = [:],
+        isReaderPage: Bool = false
     ) async -> UIImage? {
-        if let local = localFileUrl {
-            let key = "file:\(local.path)" as NSString
+        if let local = localFileUrl,
+           let key = memoryKey(urlString: nil, localFileUrl: local, isReaderPage: isReaderPage) {
             if let mem = memoryCache.object(forKey: key) { return mem }
             let loaded: UIImage? = await Task.detached(priority: .userInitiated) {
                 guard FileManager.default.fileExists(atPath: local.path),
                       let data = try? Data(contentsOf: local) else { return nil }
-                return UIImage(data: data)
+                return Self.decodeImage(from: data, isReaderPage: isReaderPage)
             }.value
             if let img = loaded {
                 storeInMemory(img, for: key)
@@ -43,15 +82,15 @@ final class ImageCacheManager {
             return loaded
         }
 
-        if let archPath = archivePath, let entry = archiveEntryName {
-            let key = "zip:\(archPath)::\(entry)" as NSString
+        if let archPath = archivePath, let entry = archiveEntryName,
+           let key = memoryKey(urlString: nil, archivePath: archPath, archiveEntryName: entry, isReaderPage: isReaderPage) {
             if let mem = memoryCache.object(forKey: key) { return mem }
             let loaded: UIImage? = await Task.detached(priority: .userInitiated) {
                 let fileURL = URL(fileURLWithPath: archPath)
                 guard let data = ZipArchiveReader.extractEntryData(at: fileURL, entryName: entry) else {
                     return nil
                 }
-                return UIImage(data: data)
+                return Self.decodeImage(from: data, isReaderPage: isReaderPage)
             }.value
             if let img = loaded {
                 storeInMemory(img, for: key)
@@ -63,12 +102,12 @@ final class ImageCacheManager {
         if raw.hasPrefix("file://"), let fUrl = URL(string: raw) {
             return await Task.detached(priority: .userInitiated) {
                 guard let data = try? Data(contentsOf: fUrl) else { return nil }
-                return UIImage(data: data)
+                return Self.decodeImage(from: data, isReaderPage: isReaderPage)
             }.value
         }
 
         let cacheKey = Self.fnv1aHex(raw)
-        let nsKey = cacheKey as NSString
+        let nsKey = (cacheKey + (isReaderPage ? ":p" : ":t")) as NSString
         if let mem = memoryCache.object(forKey: nsKey) {
             return mem
         }
@@ -77,7 +116,7 @@ final class ImageCacheManager {
         let diskLoaded: UIImage? = await Task.detached(priority: .userInitiated) {
             guard FileManager.default.fileExists(atPath: diskUrl.path),
                   let data = try? Data(contentsOf: diskUrl) else { return nil }
-            return UIImage(data: data)
+            return Self.decodeImage(from: data, isReaderPage: isReaderPage)
         }.value
         if let img = diskLoaded {
             storeInMemory(img, for: nsKey)
@@ -100,7 +139,7 @@ final class ImageCacheManager {
                 return nil
             }
             let decoded: UIImage? = await Task.detached(priority: .userInitiated) {
-                guard let img = UIImage(data: data) else { return nil }
+                guard let img = Self.decodeImage(from: data, isReaderPage: isReaderPage) else { return nil }
                 try? data.write(to: diskUrl, options: .atomic)
                 return img
             }.value
@@ -111,6 +150,46 @@ final class ImageCacheManager {
         } catch {
             return nil
         }
+    }
+
+    /// Forces JPEG/PNG/WebP decompression off the main thread and downsamples oversized
+    /// images so scrolling stays smooth without hitting the 2 GB RAM ceiling on iPad Mini 4.
+    private static func decodeImage(from data: Data, isReaderPage: Bool) -> UIImage? {
+        if let source = CGImageSourceCreateWithData(data as CFData, nil) {
+            let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
+            let pixelW = (props?[kCGImagePropertyPixelWidth] as? CGFloat) ?? 0
+            let pixelH = (props?[kCGImagePropertyPixelHeight] as? CGFloat) ?? 0
+
+            let maxDimension: CGFloat
+            if isReaderPage {
+                // Keep tall webtoon strips crisp along their width while capping memory
+                if pixelW > 0 && pixelH > pixelW * 2.5 {
+                    let targetW = min(pixelW, 1200)
+                    let scale = targetW / pixelW
+                    maxDimension = min(4096, max(1600, pixelH * scale))
+                } else {
+                    maxDimension = 1800
+                }
+            } else {
+                maxDimension = 520
+            }
+
+            let maxSide = max(pixelW, pixelH)
+            if maxSide > maxDimension {
+                let options: [CFString: Any] = [
+                    kCGImageSourceCreateThumbnailFromImageAlways: true,
+                    kCGImageSourceShouldCacheImmediately: true,
+                    kCGImageSourceCreateThumbnailWithTransform: true,
+                    kCGImageSourceThumbnailMaxPixelSize: Int(maxDimension)
+                ]
+                if let cgImg = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) {
+                    return UIImage(cgImage: cgImg)
+                }
+            }
+        }
+
+        guard let rawImg = UIImage(data: data) else { return nil }
+        return rawImg.preparingForDisplay() ?? rawImg
     }
 
     func clearCache() {
@@ -185,8 +264,17 @@ struct MihonAsyncImage: View {
                 loadedImage = nil
                 return
             }
+            if let cached = ImageCacheManager.shared.cachedImage(urlString: urlString, isReaderPage: false) {
+                loadedImage = cached
+                isLoading = false
+                return
+            }
             isLoading = true
-            let img = await ImageCacheManager.shared.image(urlString: urlString, headers: headers)
+            let img = await ImageCacheManager.shared.image(
+                urlString: urlString,
+                headers: headers,
+                isReaderPage: false
+            )
             await MainActor.run {
                 loadedImage = img
                 isLoading = false

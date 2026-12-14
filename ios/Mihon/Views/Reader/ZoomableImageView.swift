@@ -116,6 +116,21 @@ struct LoadedReaderPageCell: View {
     @State private var isLoading = true
     @State private var retryCount = 0
 
+    init(page: ReaderPage, isWebtoon: Bool, onTapZone: ((CGPoint, CGSize) -> Void)? = nil) {
+        self.page = page
+        self.isWebtoon = isWebtoon
+        self.onTapZone = onTapZone
+        let cached = ImageCacheManager.shared.cachedImage(
+            urlString: page.imageUrl,
+            localFileUrl: page.localFileUrl,
+            archivePath: page.archivePath,
+            archiveEntryName: page.archiveEntryName,
+            isReaderPage: true
+        )
+        self._uiImage = State(initialValue: cached)
+        self._isLoading = State(initialValue: cached == nil)
+    }
+
     var body: some View {
         Group {
             if let img = uiImage {
@@ -166,15 +181,23 @@ struct LoadedReaderPageCell: View {
             }
         }
         .task(id: "\(page.id)-\(retryCount)") {
+            if uiImage != nil && retryCount == 0 {
+                isLoading = false
+                return
+            }
             isLoading = true
-            uiImage = await ImageCacheManager.shared.image(
+            let loaded = await ImageCacheManager.shared.image(
                 urlString: page.imageUrl,
                 localFileUrl: page.localFileUrl,
                 archivePath: page.archivePath,
                 archiveEntryName: page.archiveEntryName,
-                headers: page.headers
+                headers: page.headers,
+                isReaderPage: true
             )
-            isLoading = false
+            await MainActor.run {
+                uiImage = loaded
+                isLoading = false
+            }
         }
     }
 }

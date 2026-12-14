@@ -21,6 +21,8 @@ struct ReaderView: View {
     @State private var showSettingsSheet = false
     @State private var activeMode: ReaderMode = .pagerRTL
     @State private var sliderValue: Double = 0
+    @State private var progressSaveTask: Task<Void, Never>?
+    @State private var prefetchTask: Task<Void, Never>?
 
     init(manga: Manga, chapter: Chapter) {
         self.manga = manga
@@ -128,17 +130,14 @@ struct ReaderView: View {
         }
         .onDisappear {
             UIApplication.shared.isIdleTimerDisabled = false
+            progressSaveTask?.cancel()
+            prefetchTask?.cancel()
+            flushReadingProgressNow()
         }
         .onChange(of: currentPageIndex) { newIdx in
             sliderValue = Double(newIdx)
-            if !pages.isEmpty {
-                store.recordReadingProgress(
-                    mangaId: manga.id,
-                    chapterId: currentChapter.id,
-                    pageIndex: newIdx,
-                    totalPages: pages.count
-                )
-            }
+            scheduleReadingProgressSave(pageIndex: newIdx)
+            prefetchUpcomingPages(from: newIdx)
         }
         .sheet(isPresented: $showSettingsSheet) {
             readerQuickSettingsSheet
@@ -461,10 +460,62 @@ struct ReaderView: View {
     }
 
     private func switchToChapter(_ target: Chapter) {
+        progressSaveTask?.cancel()
+        prefetchTask?.cancel()
+        flushReadingProgressNow()
         currentChapter = target
         currentPageIndex = 0
         sliderValue = 0
         Task { await loadPages(resetPage: true) }
+    }
+
+    private func scheduleReadingProgressSave(pageIndex: Int) {
+        guard !pages.isEmpty else { return }
+        progressSaveTask?.cancel()
+        let chapterId = currentChapter.id
+        let total = pages.count
+        progressSaveTask = Task {
+            try? await Task.sleep(nanoseconds: 1_200_000_000)
+            guard !Task.isCancelled else { return }
+            store.recordReadingProgress(
+                mangaId: manga.id,
+                chapterId: chapterId,
+                pageIndex: pageIndex,
+                totalPages: total
+            )
+        }
+    }
+
+    private func flushReadingProgressNow() {
+        guard !pages.isEmpty else { return }
+        store.recordReadingProgress(
+            mangaId: manga.id,
+            chapterId: currentChapter.id,
+            pageIndex: currentPageIndex,
+            totalPages: pages.count
+        )
+    }
+
+    private func prefetchUpcomingPages(from index: Int) {
+        guard !pages.isEmpty else { return }
+        let start = index + 1
+        guard start < pages.count else { return }
+        let end = min(pages.count - 1, index + 3)
+        let upcoming = Array(pages[start...end])
+        prefetchTask?.cancel()
+        prefetchTask = Task(priority: .utility) {
+            for page in upcoming {
+                if Task.isCancelled { return }
+                _ = await ImageCacheManager.shared.image(
+                    urlString: page.imageUrl,
+                    localFileUrl: page.localFileUrl,
+                    archivePath: page.archivePath,
+                    archiveEntryName: page.archiveEntryName,
+                    headers: page.headers,
+                    isReaderPage: true
+                )
+            }
+        }
     }
 
     private func loadPages(resetPage: Bool) async {
@@ -512,11 +563,7 @@ struct ReaderView: View {
             currentPageIndex = min(max(0, saved), max(0, pages.count - 1))
         }
         sliderValue = Double(currentPageIndex)
-        store.recordReadingProgress(
-            mangaId: manga.id,
-            chapterId: currentChapter.id,
-            pageIndex: currentPageIndex,
-            totalPages: pages.count
-        )
+        flushReadingProgressNow()
+        prefetchUpcomingPages(from: currentPageIndex)
     }
 }

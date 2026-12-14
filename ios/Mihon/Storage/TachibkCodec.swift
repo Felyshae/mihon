@@ -263,7 +263,7 @@ enum TachibkCodec {
         let chapters = rawChapters.enumerated().map { idx, chData in
             decodeChapter(chData, mangaId: mangaId, fallbackOrder: idx)
         }
-        let chapterByUrl = Dictionary(uniqueKeysWithValues: chapters.map { ($0.remoteUrl, $0) })
+        let chapterByUrl = Dictionary(chapters.map { ($0.remoteUrl, $0) }, uniquingKeysWith: { first, _ in first })
 
         var historyEntries: [HistoryEntry] = []
         for hData in rawHistory {
